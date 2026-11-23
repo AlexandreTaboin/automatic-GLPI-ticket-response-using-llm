@@ -1,10 +1,10 @@
 # Relais — réponses automatiques aux tickets GLPI
 
-![Version](https://img.shields.io/badge/version-4.17.0-blue) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-blue) ![GLPI](https://img.shields.io/badge/GLPI-10+-orange) ![Ollama](https://img.shields.io/badge/Ollama-local-green)
+![Version](https://img.shields.io/badge/version-4.18.0-blue) ![PowerShell](https://img.shields.io/badge/PowerShell-5.1-blue) ![GLPI](https://img.shields.io/badge/GLPI-10+-orange) ![Ollama](https://img.shields.io/badge/Ollama-local-green)
 
 **Relais** répond aux tickets GLPI avec un modèle local piloté par Ollama. `Myrtille.ps1` propose une réponse publique sous la voix de **Myrtille** et un suivi privé destiné aux techniciens sous la voix de **Perceval**.
 
-- **Version du script :** 4.17.0
+- **Version du script :** 4.18.0
 - **Auteur :** Alexandre TABOIN — [taboin.fr](https://taboin.fr) *(indiqué dans l'en-tête du script)*
 - **Dépôt :** [github.com/AlexandreTaboin/automatic-GLPI-ticket-response-using-llm](https://github.com/AlexandreTaboin/automatic-GLPI-ticket-response-using-llm) *(référence conservée du README précédent)*
 
@@ -69,7 +69,7 @@ Le script écarte les chemins sous `.git` et `node_modules`, les fichiers tempor
 
 1. **Cloner le dépôt** et créer le dossier de documentation interne.
 2. **Installer les modèles** avec Ollama.
-3. **Renseigner la configuration GLPI** dans le bloc `CONFIGURATION` de `Myrtille.ps1`.
+3. **Créer le fichier de configuration** : copier `Myrtille.config.example.psd1` en `Myrtille.config.psd1` (à côté du script) et y renseigner GLPI, Ollama, etc. Le script n'est plus à modifier.
 4. Vérifier `ProcessedMarker` et garder `DryRun = $true` pendant les essais.
 5. Tester les services et un ticket avant d'envisager un traitement réel.
 
@@ -77,6 +77,8 @@ Le script écarte les chemins sous `.git` et `node_modules`, les fichiers tempor
 git clone https://github.com/AlexandreTaboin/automatic-GLPI-ticket-response-using-llm.git
 cd automatic-GLPI-ticket-response-using-llm
 New-Item -ItemType Directory -Path C:\Scripts\Docs -Force
+Copy-Item .\Myrtille.config.example.psd1 .\Myrtille.config.psd1
+notepad .\Myrtille.config.psd1
 ollama pull qwen3.5:9b
 ollama pull qwen2.5vl:7b
 ```
@@ -99,14 +101,36 @@ Le script ne déclare pas de procédure d'installation d'Ollama/GLPI : configure
 
 ## 🛠️ Configuration
 
-Les valeurs du tableau sont celles du bloc `$script:Config` du script 4.17.0, sauf l'URL GLPI présentée en HTTPS comme exemple à personnaliser. Les identifiants/valeurs d'exemple ne sont pas des secrets valides. Le script source contient littéralement `http://glpi.exemple.local/apirest.php` comme valeur placeholder; remplacez-la par l'URL réelle de votre instance, en HTTPS.
+Depuis la version 4.18.0, **tous les réglages propres à votre structure sont dans un fichier séparé**, `Myrtille.config.psd1` (fichier de données PowerShell). Le script `Myrtille.ps1` n'est plus à modifier : une mise à jour consiste à remplacer le script, votre configuration reste en place.
 
-| Clé | Valeur par défaut dans le script |
+- **Modèle livré** : `Myrtille.config.example.psd1`, avec des valeurs d'exemple sans aucun secret et un commentaire en français pour chaque clé.
+- **Emplacement** : par défaut `Myrtille.config.psd1` dans le même dossier que `Myrtille.ps1`. Un autre fichier peut être indiqué avec `-ConfigPath` :
+
+  ```powershell
+  powershell.exe -File .\Myrtille.ps1 -ConfigPath D:\Relais\production.psd1 -Test
+  ```
+- **Valeurs par défaut** : toute clé absente du fichier prend la valeur intégrée au script (tableau ci-dessous). Vous pouvez donc ne garder que les lignes que vous changez.
+- **Clés obligatoires** : `GlpiApiUrl`, `GlpiAppToken`, `GlpiUserToken` et `GlpiAideToken` doivent être présentes et non vides.
+- **Contrôles au démarrage** : fichier absent, syntaxe invalide, clé obligatoire manquante, valeur du mauvais type (texte au lieu de `$true`/`$false`, etc.), URL sans `http(s)://` ou expression régulière invalide arrêtent le script avec un message clair en français. Une clé inconnue (faute de frappe) ou un jeton resté à `VOTRE_…` donne un avertissement.
+- **Sécurité** : `DryRun = $true` reste la valeur par défaut. `Myrtille.config.psd1` contient vos jetons et secrets : il est listé dans `.gitignore`, ne le versionnez jamais. Le fichier est lu avec `Import-PowerShellDataFile` : seules des valeurs littérales sont acceptées, aucun code n'y est exécuté.
+- **Encodage** : enregistrez le fichier en **UTF-8 avec BOM** pour que Windows PowerShell 5.1 lise correctement les accents.
+
+### Migration depuis la 4.17 ou une version antérieure
+
+1. Avant de remplacer le script, ouvrez votre ancien `Myrtille.ps1` et repérez le bloc `#region CONFIGURATION` (`$script:Config = @{ … }`).
+2. Copiez `Myrtille.config.example.psd1` en `Myrtille.config.psd1` à côté du nouveau script.
+3. Reportez vos valeurs (URL GLPI, jetons, `ProcessedMarker`, modèles, chemins, Graph/Teams…) dans `Myrtille.config.psd1`. Les noms de clés sont identiques; le contenu de l'ancien bloc peut être collé tel quel entre `@{` et `}`.
+4. Si vous aviez modifié `Get-XdematAppCatalog`, `Get-ItilKeywordHint`, `Test-IsOnboardingTicket` ou les prompts (« mairie »), reportez ces adaptations dans les nouvelles clés `XdematAppCatalog`, `ItilKeywordRules`, `OnboardingExtraPatterns`, `OrganisationType`, `OrganisationDescription`.
+5. Lancez `.\Myrtille.ps1 -Test`, puis un ticket avec `DryRun = $true`, avant de repasser en production.
+
+### Clés et valeurs par défaut
+
+| Clé | Valeur par défaut intégrée au script |
 |---|---|
-| `GlpiApiUrl` | `https://glpi.exemple.local/apirest.php` *(exemple HTTPS; dans le script source, le placeholder par défaut est `http://glpi.exemple.local/apirest.php`)* |
-| `GlpiAppToken` | `VOTRE_APP_TOKEN` |
-| `GlpiUserToken` | `VOTRE_USER_TOKEN` |
-| `GlpiAideToken` | `VOTRE_USER_TOKEN_AIDE` |
+| `GlpiApiUrl` | `https://glpi.exemple.local/apirest.php` *(valeur d'exemple; le défaut intégré est `http://glpi.exemple.local/apirest.php`)* — **obligatoire** |
+| `GlpiAppToken` *(obligatoire)* | `VOTRE_APP_TOKEN` |
+| `GlpiUserToken` *(obligatoire)* | `VOTRE_USER_TOKEN` |
+| `GlpiAideToken` *(obligatoire)* | `VOTRE_USER_TOKEN_AIDE` |
 | `ProcessedMarker` | `8` |
 | `OllamaUrl` | `http://localhost:11434` |
 | `AgentModel` | `qwen3.5:9b` |
@@ -140,36 +164,46 @@ Les valeurs du tableau sont celles du bloc `$script:Config` du script 4.17.0, sa
 | `VisionModel` | `qwen2.5vl:7b` |
 | `MaxTicketImages` / `MaxTicketFiles` | `3` / `4` |
 | `MaxFileBytes` / `MaxFileChars` / `VisionTimeoutSec` | `6000000` / `4000` / `18000` |
+| `GlpiKbCategoryName` / `GlpiKbCategoryComment` | `Relais` / `Fiches memo publiees par Myrtille` |
+| `OrganisationType` / `OrganisationDescription` | `mairie` / `d'une mairie` |
+| `SearchTitleTagIgnorePattern` | `^(mairie\|organisation\|acc-\|\d{4,})` |
+| `ItilKeywordRules` / `EnableBuiltinItilKeywordRules` | `@()` / `$true` |
+| `OnboardingExtraPatterns` | `formulaire\.exemple\.fr/todos` |
+| `XdematRootPath` | `Ordinateur > Applications > SPL` |
+| `XdematAppCatalog` | 18 applications xDemat (`xactes` … `xwork`) |
 
-Exemple à personnaliser (conserver les URL locales en HTTP) :
+Exemple minimal (les autres clés gardent leur valeur par défaut) :
 
 ```powershell
-# Extrait du hashtable de configuration de Myrtille.ps1
-GlpiApiUrl = 'https://glpi.exemple.local/apirest.php'
-GlpiAppToken = 'VOTRE_APP_TOKEN'
-GlpiUserToken = 'VOTRE_USER_TOKEN'
-GlpiAideToken = 'VOTRE_USER_TOKEN_AIDE'
-ProcessedMarker = 8
-OllamaUrl = 'http://localhost:11434'
-AgentModel = 'qwen3.5:9b'
-NumCtx = 16384
-SearxngUrl = 'http://localhost:8888/search'
-InternalDocsPath = 'C:\Scripts\Docs'
-DryRun = $true
-DevMode = $false
-EnableCalendar = $false
-EnableTeams = $false
+# Myrtille.config.psd1
+@{
+    GlpiApiUrl       = 'https://glpi.exemple.local/apirest.php'
+    GlpiAppToken     = 'VOTRE_APP_TOKEN'
+    GlpiUserToken    = 'VOTRE_USER_TOKEN'
+    GlpiAideToken    = 'VOTRE_USER_TOKEN_AIDE'
+    ProcessedMarker  = 8
+    AgentModel       = 'qwen3.5:9b'
+    InternalDocsPath = 'C:\Scripts\Docs'
+    DryRun           = $true
+}
 ```
 
 > [!NOTE]
-> L'exemple HTTPS ci-dessus est un réglage conseillé à remplacer par l'URL GLPI réelle; dans le source livré, la chaîne littérale placeholder commence par HTTP. Vérifiez donc `GlpiApiUrl` avant usage réel. Le nom de la clé de configuration est bien `SearxngUrl` (et non `SearxUrl`).
+> Utilisez une URL GLPI en HTTPS. Le nom de la clé est bien `SearxngUrl` (et non `SearxUrl`).
 
 ## 🧑‍🔧 À adapter chez vous
 
-- `Get-XdematAppCatalog` contient le catalogue xDemat et ses chemins ITIL; adaptez ses entrées à votre environnement.
-- `Get-ItilKeywordHint` et `Test-IsOnboardingTicket` contiennent des règles métier et des exemples propres au contexte; personnalisez-les. Le script inclut notamment `formulaire.exemple.fr/todos` comme motif de ticket d'arrivée.
-- **Agenda Graph** : `EnableCalendar = $false` par défaut. L'en-tête indique les permissions d'application `Calendars.Read` et `Calendars.ReadWrite` (consentement administrateur), avec tenant, client, secret et UPN d'organisateur à configurer.
-- **Teams** : `EnableTeams = $false` par défaut. L'en-tête demande le flux clients publics activé et les permissions déléguées `Chat.ReadWrite`, `User.Read` et `offline_access`, puis la connexion `-TeamsLogin`. Le code demande aussi `User.ReadBasic.All` au moment de l'authentification. Le secret d'application ne permet pas l'envoi des messages Teams.
+Tout se règle dans `Myrtille.config.psd1`, sans toucher au script :
+
+- **Arbre ITIL** : les indices de pré-classement intégrés (`Get-ItilKeywordHint` : imprimantes, téléphone, réseau, antivirus…) suivent l'arbre de catégories de l'auteur. Ajoutez vos propres règles dans `ItilKeywordRules` (`@{ Pattern = 'regex'; Category = 'Chemin > ITIL' }`, testées en premier) et, si besoin, désactivez les règles intégrées avec `EnableBuiltinItilKeywordRules = $false`.
+- **Applications xDemat / SPL** : `XdematAppCatalog` et `XdematRootPath` (mettez `@()` et `''` si vous n'utilisez pas xDemat).
+- **Tickets d'arrivée** : `OnboardingExtraPatterns` remplace le repère d'exemple `formulaire.exemple.fr/todos` (URL de votre formulaire d'arrivée, par exemple).
+- **Votre organisation** : `OrganisationType` (« Tu es un technicien informatique de … ») et `OrganisationDescription` (« le support informatique … ») adaptent les prompts; `SearchTitleTagIgnorePattern` liste les étiquettes `[…]` du titre à ignorer pour la recherche web.
+- **Base de connaissance** : `GlpiKbCategoryName` est la catégorie GLPI où sont publiées les fiches mémo.
+- **Agenda Graph** : `EnableCalendar = $false` par défaut. Permissions d'application `Calendars.Read` et `Calendars.ReadWrite` (consentement administrateur), avec tenant, client, secret et UPN d'organisateur à configurer.
+- **Teams** : `EnableTeams = $false` par défaut. Flux clients publics activé et permissions déléguées `Chat.ReadWrite`, `User.Read` et `offline_access`, puis la connexion `-TeamsLogin`. Le code demande aussi `User.ReadBasic.All` au moment de l'authentification. Le secret d'application ne permet pas l'envoi des messages Teams.
+
+Restent dans le code : les personnages Myrtille et Perceval (noms, signature « Myrtille — assistante du service informatique »), car le script s'en sert aussi pour reconnaître ses propres suivis et éviter de répondre deux fois.
 
 ## 💻 Commandes
 
@@ -213,6 +247,7 @@ powershell.exe -File .\Myrtille.ps1 -Once
 | `-MigrateMemosToKb` | switch | Publie les fiches mémo locales dans la base de connaissances GLPI; les fiches déjà publiées sont ignorées. |
 | `-PurgeExcludedMemos` | switch | Retire les fiches d'arrivée d'agent et alertes répétitives antivirus, en local et dans GLPI. |
 | `-TeamsLogin` | switch | Connecte une fois le compte Office de Myrtille. |
+| `-ConfigPath` | `Myrtille.config.psd1` à côté du script | Fichier de configuration à utiliser. |
 
 > [!WARNING]
 > L'en-tête d'aide dit `MemoLimit` par défaut **40**, alors que le bloc `param()` fixe **4000**. Le tableau reflète la valeur exécutable du paramètre; cette incohérence est dans le script lui-même. Les paramètres optionnels `AnalyzeLimit`, `DumpAll`, `DumpLimit`, `DumpVision` et `MemoLimit` sont réels même s'ils manquaient dans l'ancien tableau.
@@ -237,7 +272,7 @@ powershell.exe -File .\Myrtille.ps1 -PurgeExcludedMemos
 > **Tokens et secrets** — Ne commitez jamais les jetons, secrets, journaux, fichiers `relais-*.json` ni les documents internes. Employez uniquement des valeurs d'exemple dans la documentation. Si un secret a été publié, révoquez-le dans GLPI ou Entra.
 
 - Gardez `DryRun = $true` pendant la validation.
-- L'index documentaire exclut les noms contenant `token`, `secret`, `password`, `credential` ou `apikey`; l'index écarte aussi `Myrtille.ps1` et les fichiers `start-glpi…`.
+- L'index documentaire exclut les noms contenant `token`, `secret`, `password`, `credential` ou `apikey`; l'index écarte aussi `Myrtille.ps1`, les fichiers de configuration `Myrtille.config*.psd1` et les fichiers `start-glpi…`.
 - Les mémos sont débarrassés de motifs d'e-mail, téléphone, IP, chemins de profils et autres identifiants repérés par le code. Ce traitement n'est pas une garantie d'anonymisation.
 - `DevMode = $false` par défaut. Évitez le mode de développement sur un poste partagé.
 
@@ -245,11 +280,12 @@ powershell.exe -File .\Myrtille.ps1 -PurgeExcludedMemos
 
 | Fichier | Rôle |
 |---|---|
-| `Myrtille.ps1` | Script PowerShell; l'en-tête indique version 4.17.0. |
+| `Myrtille.ps1` | Script PowerShell; l'en-tête indique version 4.18.0. |
+| `Myrtille.config.example.psd1` | Modèle de configuration commenté, à copier en `Myrtille.config.psd1`. |
 | `readme.html` | Page de documentation du projet (nom référencé par l'ancien README; non confirmé par le script). |
 | `README.md` | Documentation Markdown. |
-| `.gitignore` | Nom référencé par l'ancien README; règles non vérifiables à partir du seul script. |
+| `.gitignore` | Exclut `Myrtille.config.psd1` (configuration locale avec jetons et secrets). |
 
 ## 🕰️ Ancienne version 2
 
-La version du script fourni est **4.17.0**. Son en-tête indique qu'il remplace la chaîne v3 et l'injection brute des pages Web. La mention de l'ancienne v2 (2.26) et des Modelfiles `GLPIa`, `GLPIaresponse` et `glpiaide` provenait de l'ancien README et n'est pas documentée dans le script fourni.
+La version du script fourni est **4.18.0**. Son en-tête indique qu'il remplace la chaîne v3 et l'injection brute des pages Web. La mention de l'ancienne v2 (2.26) et des Modelfiles `GLPIa`, `GLPIaresponse` et `glpiaide` provenait de l'ancien README et n'est pas documentée dans le script fourni.

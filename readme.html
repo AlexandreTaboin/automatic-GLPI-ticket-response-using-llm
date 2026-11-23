@@ -276,7 +276,7 @@
 
 <nav class="navbar" id="navbar">
     <div class="navbar__inner">
-        <a href="#top" class="navbar__brand">Relais <span style="color:#64748b;font-weight:500;">4.17</span></a>
+        <a href="#top" class="navbar__brand">Relais <span style="color:#64748b;font-weight:500;">4.18</span></a>
         <!-- CORRIGÉ : expose l’état ouvert/fermé du menu aux technologies d’assistance. -->
         <button class="navbar__hamburger" id="hamburger" aria-label="Menu" aria-controls="navLinks" aria-expanded="false" type="button"><span></span><span></span><span></span></button>
         <ul class="navbar__links" id="navLinks">
@@ -293,7 +293,7 @@
 <div class="scroll-progress" id="scrollProgress"></div>
 
 <header class="hero" id="top">
-    <div class="hero__badge"><span class="dot"></span> Version 4.17 — un modèle, en local</div>
+    <div class="hero__badge"><span class="dot"></span> Version 4.18 — un modèle, en local</div>
     <h1 class="hero__title">Relais répond aux tickets <span>GLPI</span></h1>
     <p class="hero__desc">Un script PowerShell lit les tickets ouverts, consulte votre base de connaissance et votre documentation, puis rédige un suivi. L'inférence reste sur Ollama. Aucun ticket n'est envoyé à un service cloud.</p>
     <div class="hero__buttons">
@@ -409,7 +409,7 @@
         </div>
         <div class="steps">
             <div class="step"><div class="step__dot">1</div><div><div class="step__title">Cloner</div><div class="step__desc">Le dépôt, puis un dossier pour vos procédures.</div></div></div>
-            <div class="step"><div class="step__dot">2</div><div><div class="step__title">Renseigner les jetons</div><div class="step__desc">Bloc <code>CONFIGURATION</code> en tête de <code>Myrtille.ps1</code>. Les valeurs livrées sont des exemples.</div></div></div>
+            <div class="step"><div class="step__dot">2</div><div><div class="step__title">Renseigner la configuration</div><div class="step__desc">Copiez <code>Myrtille.config.example.psd1</code> en <code>Myrtille.config.psd1</code>, à côté du script, et mettez-y vos jetons. Le script n'est plus à modifier.</div></div></div>
             <div class="step"><div class="step__dot">3</div><div><div class="step__title">Choisir un type « traité »</div><div class="step__desc"><code>ProcessedMarker</code> est un <code>requesttypes_id</code>. Le 8 du fichier correspond à une installation précise. Mettez le vôtre.</div></div></div>
             <div class="step"><div class="step__dot">4</div><div><div class="step__title">Essayer sans écrire</div><div class="step__desc"><code>DryRun</code> vaut <code>$true</code>. Le script journalise les écritures GLPI sans les envoyer.</div></div></div>
         </div>
@@ -418,6 +418,8 @@
             <pre><code><span class="hl-cmd">git</span> clone https://github.com/AlexandreTaboin/automatic-GLPI-ticket-response-using-llm.git
 <span class="hl-cmd">cd</span> automatic-GLPI-ticket-response-using-llm
 <span class="hl-cmd">New-Item</span> <span class="hl-flag">-ItemType</span> Directory <span class="hl-flag">-Path</span> C:\Scripts\Docs <span class="hl-flag">-Force</span>
+<span class="hl-cmd">Copy-Item</span> .\Myrtille.config.example.psd1 .\Myrtille.config.psd1
+<span class="hl-cmd">notepad</span> .\Myrtille.config.psd1
 <span class="hl-cmd">ollama</span> pull qwen3.5:9b</code></pre>
         </div>
         <p>Dans GLPI : Configuration → Générale → API pour l'App-Token. Administration → Utilisateurs → clés API distantes pour les deux User-Token.</p>
@@ -425,25 +427,44 @@
 
     <section class="section" id="config">
         <div class="section__header"><div class="section__number">06</div><h2 class="section__title">Configuration</h2></div>
+        <p>Depuis la 4.18, les réglages propres à votre structure sont dans <code>Myrtille.config.psd1</code>, un fichier de données PowerShell séparé du code. Par défaut il est lu à côté de <code>Myrtille.ps1</code> ; <code>-ConfigPath</code> permet d'en indiquer un autre. Le modèle commenté <code>Myrtille.config.example.psd1</code> est livré avec des valeurs d'exemple, sans secret.</p>
         <!-- CORRIGÉ : HTTPS évite d'exposer les jetons GLPI sur le réseau. -->
         <div class="code-block">
             <div class="code-block__header"><span class="code-block__lang">PowerShell</span><button class="code-block__copy" type="button">Copier</button></div>
-            <pre><code>GlpiApiUrl         = <span class="hl-string">'https://glpi.exemple.local/apirest.php'</span>
-GlpiAppToken       = <span class="hl-string">'VOTRE_APP_TOKEN'</span>
-GlpiUserToken      = <span class="hl-string">'VOTRE_USER_TOKEN'</span>
-GlpiAideToken      = <span class="hl-string">'VOTRE_USER_TOKEN_AIDE'</span>
-ProcessedMarker    = <span class="hl-cmd">8</span>
-AgentModel         = <span class="hl-string">'qwen3.5:9b'</span>
-NumCtx             = <span class="hl-cmd">16384</span>
-InternalDocsPath   = <span class="hl-string">'C:\Scripts\Docs'</span>
-DryRun             = <span class="hl-cmd">$true</span>
-DevMode            = <span class="hl-cmd">$false</span>
-EnableCalendar     = <span class="hl-cmd">$false</span>
-EnableTeams        = <span class="hl-cmd">$false</span></code></pre>
+            <pre><code><span class="hl-comment"># Myrtille.config.psd1 — les clés absentes gardent leur valeur par défaut</span>
+@{
+    GlpiApiUrl         = <span class="hl-string">'https://glpi.exemple.local/apirest.php'</span>
+    GlpiAppToken       = <span class="hl-string">'VOTRE_APP_TOKEN'</span>
+    GlpiUserToken      = <span class="hl-string">'VOTRE_USER_TOKEN'</span>
+    GlpiAideToken      = <span class="hl-string">'VOTRE_USER_TOKEN_AIDE'</span>
+    ProcessedMarker    = <span class="hl-cmd">8</span>
+    AgentModel         = <span class="hl-string">'qwen3.5:9b'</span>
+    NumCtx             = <span class="hl-cmd">16384</span>
+    InternalDocsPath   = <span class="hl-string">'C:\Scripts\Docs'</span>
+    DryRun             = <span class="hl-cmd">$true</span>
+    DevMode            = <span class="hl-cmd">$false</span>
+    EnableCalendar     = <span class="hl-cmd">$false</span>
+    EnableTeams        = <span class="hl-cmd">$false</span>
+}
+<span class="hl-comment"># Autre fichier :</span>
+<span class="hl-cmd">powershell.exe</span> <span class="hl-flag">-File</span> .\Myrtille.ps1 <span class="hl-flag">-ConfigPath</span> D:\Relais\production.psd1 <span class="hl-flag">-Test</span></code></pre>
         </div>
+        <div class="table-wrap">
+            <table>
+                <thead><tr><th>Règle</th><th>Détail</th></tr></thead>
+                <tbody>
+                    <tr><td>Obligatoire</td><td><code>GlpiApiUrl</code>, <code>GlpiAppToken</code>, <code>GlpiUserToken</code>, <code>GlpiAideToken</code>, présentes et non vides.</td></tr>
+                    <tr><td>Par défaut</td><td>Toute autre clé absente prend la valeur intégrée au script (celle de la 4.17). <code>DryRun</code> vaut <code>$true</code>.</td></tr>
+                    <tr><td>Contrôles</td><td>Fichier absent, syntaxe invalide, clé obligatoire manquante, mauvais type, URL ou expression régulière invalide : arrêt avec un message en français. Clé inconnue ou jeton <code>VOTRE_…</code> : avertissement.</td></tr>
+                    <tr><td>Secrets</td><td><code>Myrtille.config.psd1</code> est dans <code>.gitignore</code>. Lu avec <code>Import-PowerShellDataFile</code> : valeurs littérales seulement, aucun code exécuté.</td></tr>
+                    <tr><td>Encodage</td><td>UTF-8 avec BOM, pour que Windows PowerShell 5.1 lise les accents.</td></tr>
+                </tbody>
+            </table>
+        </div>
+        <div class="alert alert--warning"><strong>Migration depuis la 4.17 :</strong> avant de remplacer le script, copiez le contenu de votre bloc <code>$script:Config = @{ … }</code> dans <code>Myrtille.config.psd1</code> (les noms de clés sont identiques), reportez vos éventuelles adaptations des catalogues ITIL dans les nouvelles clés, puis lancez <code>-Test</code> et un ticket en <code>DryRun</code>.</div>
         <div class="alert alert--warning"><code>DevMode</code> rend le journal très verbeux, y compris le contenu des appels. Laissez-le à <code>$false</code> sur une machine partagée.</div>
         <h3 class="section__subtitle">À adapter chez vous</h3>
-        <p><code>Get-XdematAppCatalog</code> et <code>Get-ItilKeywordHint</code> proposent des chemins ITIL (logiciels métier, messagerie, antivirus). Remplacez-les par l'arbre de votre GLPI. Le repère <code>formulaire.exemple.fr/todos</code> dans <code>Test-IsOnboardingTicket</code> est un exemple.</p>
+        <p>Tout se règle dans <code>Myrtille.config.psd1</code>. Les indices de pré-classement intégrés suivent l'arbre ITIL de l'auteur : ajoutez vos règles dans <code>ItilKeywordRules</code> (<code>@{ Pattern = 'regex'; Category = 'Chemin > ITIL' }</code>, testées en premier) ou coupez les règles intégrées avec <code>EnableBuiltinItilKeywordRules = $false</code>. Les applications xDemat sont dans <code>XdematAppCatalog</code> et <code>XdematRootPath</code>. Le repère d'arrivée <code>formulaire.exemple.fr/todos</code> se remplace dans <code>OnboardingExtraPatterns</code>. <code>OrganisationType</code> et <code>OrganisationDescription</code> adaptent les prompts (« mairie »), <code>GlpiKbCategoryName</code> nomme la catégorie des fiches mémo dans la base GLPI.</p>
         <div class="tabs" id="optional">
             <div class="tabs__nav">
                 <button class="tabs__btn active" type="button" data-tab="tab-off">Livré éteint</button>
@@ -487,6 +508,7 @@ EnableTeams        = <span class="hl-cmd">$false</span></code></pre>
                     <tr><td><code>-ClassifyOpen</code> / <code>-ClassifyClosed</code></td><td>Recalcule type et catégorie, sans suivi Myrtille.</td></tr>
                     <tr><td><code>-DumpTicket</code></td><td>Exporte un ticket pour relecture. N'écrit pas dans GLPI.</td></tr>
                     <tr><td><code>-TeamsLogin</code></td><td>Connecte une fois le compte Office de Myrtille.</td></tr>
+                    <tr><td><code>-ConfigPath</code></td><td>Fichier de configuration à utiliser (défaut : <code>Myrtille.config.psd1</code> à côté du script).</td></tr>
                 </tbody>
             </table>
         </div>
@@ -524,15 +546,24 @@ EnableTeams        = <span class="hl-cmd">$false</span></code></pre>
                 <thead><tr><th>Fichier</th><th>Rôle</th></tr></thead>
                 <tbody>
                     <tr><td><code>Myrtille.ps1</code></td><td>Le script. Version en tête de fichier.</td></tr>
+                    <tr><td><code>Myrtille.config.example.psd1</code></td><td>Modèle de configuration commenté, à copier en <code>Myrtille.config.psd1</code>.</td></tr>
                     <tr><td><code>readme.html</code></td><td>Cette page.</td></tr>
                     <tr><td><code>README.md</code></td><td>Le même mode d'emploi, en Markdown.</td></tr>
-                    <tr><td><code>.gitignore</code></td><td>Journaux, mémos, documentation interne, sauvegardes.</td></tr>
+                    <tr><td><code>.gitignore</code></td><td>Exclut <code>Myrtille.config.psd1</code>, votre configuration locale avec jetons et secrets.</td></tr>
                 </tbody>
             </table>
         </div>
         <div class="changelog__entry">
-            <span class="changelog__tag">4.17</span>
+            <span class="changelog__tag">4.18</span>
             <span style="color:#64748b;font-size:0.85rem;">actuelle</span>
+            <ul>
+                <li>Configuration sortie du code dans <code>Myrtille.config.psd1</code>, avec <code>-ConfigPath</code>, valeurs par défaut et contrôles au démarrage.</li>
+                <li>Catalogues ITIL, repères d'arrivée et formulations « mairie » paramétrables.</li>
+            </ul>
+        </div>
+        <div class="changelog__entry">
+            <span class="changelog__tag" style="color:#94a3b8;border-color:#334155;background:transparent;">4.17</span>
+            <span style="color:#64748b;font-size:0.85rem;">précédente</span>
             <ul>
                 <li>Un modèle, des outils, deux voix.</li>
                 <li>Base GLPI consultée à chaque ticket, documentation interne, mémos publiés dans la base.</li>

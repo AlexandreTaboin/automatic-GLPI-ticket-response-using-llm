@@ -812,6 +812,17 @@ function Get-GlpiMyId {
     return 0
 }
 
+# L'id GLPI d'un jeton utilisateur ne change pas : on le garde pour la duree du processus
+# (evite un getFullSession par compte a chaque tour de boucle, soit toutes les 5 s avec Teams).
+$script:GlpiMyIdCache = @{}
+function Get-GlpiMyIdCached {
+    param([string]$SessionToken, [string]$CacheKey)
+    if ($CacheKey -and $script:GlpiMyIdCache.ContainsKey($CacheKey)) { return [int]$script:GlpiMyIdCache[$CacheKey] }
+    $id = Get-GlpiMyId -SessionToken $SessionToken
+    if ($CacheKey -and $id -gt 0) { $script:GlpiMyIdCache[$CacheKey] = $id }
+    return $id
+}
+
 function Get-CreatedGlpiId {
     param($Response)
     if ($null -eq $Response) { return 0 }
@@ -10092,8 +10103,8 @@ function Start-TicketProcessing {
             $sessions = @{
                 Main   = $main
                 Aide   = $aide
-                MainId = (Get-GlpiMyId -SessionToken $main)
-                AideId = (Get-GlpiMyId -SessionToken $aide)
+                MainId = (Get-GlpiMyIdCached -SessionToken $main -CacheKey ("main|" + [string]$script:Config.GlpiUserToken))
+                AideId = (Get-GlpiMyIdCached -SessionToken $aide -CacheKey ("aide|" + [string]$script:Config.GlpiAideToken))
             }
             $script:MentionedTickets = @{}
             $script:ItilCategories = @()

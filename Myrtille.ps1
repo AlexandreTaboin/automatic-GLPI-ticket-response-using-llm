@@ -219,6 +219,14 @@ function Get-RelaisDefaultConfig {
         EnableBuiltinItilKeywordRules = $true
         OnboardingExtraPatterns       = @('formulaire\.exemple\.fr/todos')
         XdematRootPath                = 'Ordinateur > Applications > SPL'
+        # Statuts GLPI des tickets a traiter (1 = nouveau, 2 = en cours...).
+        TicketStatuses                = @(1)
+        # Delais (s) des appels Ollama secondaires : reformulation, classement, fiche memo.
+        RewriteTimeoutSec             = 90
+        ClassifyTimeoutSec            = 90
+        MemoTimeoutSec                = 90
+        # Motifs retires des signatures de mail (site web, nom de la structure).
+        MailSignatureStripPatterns    = @('\bwww\.exemple\.fr\S*', 'organisation exemple')
         XdematAppCatalog              = @(
             @{ Key = "xactes";        Path = "Ordinateur > Applications > SPL > xActes" }
             @{ Key = "xcadastre";     Path = "Ordinateur > Applications > SPL > xCadastre" }
@@ -343,6 +351,17 @@ function Import-RelaisConfig {
         try { [void]([regex][string]$pat) } catch {
             [void]$errors.Add(("cle 'OnboardingExtraPatterns' : expression reguliere invalide '{0}'." -f $pat))
         }
+    }
+    foreach ($pat in @($merged.MailSignatureStripPatterns)) {
+        try { [void]([regex][string]$pat) } catch {
+            [void]$errors.Add(("cle 'MailSignatureStripPatterns' : expression reguliere invalide '{0}'." -f $pat))
+        }
+    }
+    foreach ($st in @($merged.TicketStatuses)) {
+        if ("$st" -notmatch '^\d+$') { [void]$errors.Add(("cle 'TicketStatuses' : statut GLPI numerique attendu (valeur : '{0}')." -f $st)) }
+    }
+    foreach ($tk in @('RewriteTimeoutSec', 'ClassifyTimeoutSec', 'MemoTimeoutSec')) {
+        if ([int]$merged[$tk] -le 0) { [void]$errors.Add(("cle '{0}' : delai en secondes strictement positif attendu." -f $tk)) }
     }
     $ruleNo = 0
     foreach ($rule in @($merged.ItilKeywordRules)) {
@@ -913,42 +932,56 @@ function Convert-InlineMd {
 #region GLPI API
 function Get-NewUnprocessedTickets {
     param([string]$SessionToken)
-    $uri = "$($script:Config.GlpiApiUrl)/search/Ticket?" +
-        "criteria[0][field]=12&criteria[0][searchtype]=equals&criteria[0][value]=1&" +
-        "criteria[1][link]=AND&criteria[1][field]=9&criteria[1][searchtype]=notequals&criteria[1][value]=$($script:Config.ProcessedMarker)&" +
-        "forcedisplay[0]=2&forcedisplay[1]=1&forcedisplay[2]=12&forcedisplay[3]=9&" +
-        "sort=2&order=ASC&range=0-49"
-    try {
-        $res = Invoke-JsonRequest -Uri $uri -Headers (Get-AuthHeaders $SessionToken)
-        Write-Dev "GLPI search/Ticket" ($(if ($null -eq $res) { "<null>" } else { $res | ConvertTo-Json -Depth 8 -Compress }))
+    # Statuts GLPI cherches (TicketStatuses) : 1 = nouveau, 2 = en cours (attribue)...
+    # Un mail GLPI passe parfois en cours avant que Relais le voie. Le marqueur traite reste le filtre.
+    $statuses = @(@($script:Config.TicketStatuses) | Where-Object { "$_" -match '^\d+$' } | ForEach-Object { [int]$_ })
+    if ($statuses.Count -eq 0) { $statuses = @(1) }
+    $byId = @{}
+    $order = New-Object System.Collections.Generic.List[int]
+    foreach ($st in $statuses) {
+        $uri = "$($script:Config.GlpiApiUrl)/search/Ticket?" +
+            "criteria[0][field]=12&criteria[0][searchtype]=equals&criteria[0][value]=$st&" +
+            "criteria[1][link]=AND&criteria[1][field]=9&criteria[1][searchtype]=notequals&criteria[1][value]=$($script:Config.ProcessedMarker)&" +
+            "forcedisplay[0]=2&forcedisplay[1]=1&forcedisplay[2]=12&forcedisplay[3]=9&" +
+            "sort=2&order=ASC&range=0-49"
+        try {
+            $res = Invoke-JsonRequest -Uri $uri -Headers (Get-AuthHeaders $SessionToken)
+            Write-Dev "GLPI search/Ticket statut $st" ($(if ($null -eq $res) { "<null>" } else { $res | ConvertTo-Json -Depth 8 -Compress }))
 
-        # GLPI renvoie parfois un tableau d'erreur ["ERROR_…", "message"]
-        if ($res -is [System.Array]) {
-            Write-Log "Recherche tickets : $($res -join ' | ')" -Level Error
-            return @()
-        }
-
-        $data  = Get-Prop $res "data"
-        $total = Get-Prop $res "totalcount"
-        if ($null -eq $data -or (@($data).Count -eq 0) -or ($null -ne $total -and [int]$total -eq 0)) {
-            return @()
-        }
-
-        $tickets = @()
-        foreach ($item in @($data)) {
-            $id = Get-Prop $item "2"
-            if ($null -eq $id -or "$id" -eq "") { continue }
-            $tickets += [PSCustomObject]@{
-                Id    = [int]$id
-                Title = [string](Get-Prop $item "1")
+            # GLPI renvoie parfois un tableau d'erreur ["ERROR_…", "message"]
+            if ($res -is [System.Array]) {
+                Write-Log "Recherche tickets statut $st : $($res -join ' | ')" -Level Error
+                continue
             }
+
+            $data  = Get-Prop $res "data"
+            $total = Get-Prop $res "totalcount"
+            if ($null -eq $data -or (@($data).Count -eq 0) -or ($null -ne $total -and [int]$total -eq 0)) { continue }
+
+            foreach ($item in @($data)) {
+                $id = Get-Prop $item "2"
+                if ($null -eq $id -or "$id" -eq "") { continue }
+                $iid = [int]$id
+                if ($byId.ContainsKey($iid)) { continue }
+                $byId[$iid] = [PSCustomObject]@{
+                    Id    = $iid
+                    Title = [string](Get-Prop $item "1")
+                }
+                $order.Add($iid)
+            }
+        } catch {
+            Write-Log "Recherche tickets statut $st : $($_.Exception.Message)" -Level Error
         }
-        Write-Log "$($tickets.Count) ticket(s) nouveau(x) non traité(s)" -Level Info
-        return $tickets
-    } catch {
-        Write-Log "Recherche tickets : $($_.Exception.Message)" -Level Error
-        return @()
     }
+    if ($statuses.Count -gt 1) {
+        $tickets = @($byId.Values | Sort-Object Id)
+    } else {
+        $tickets = @($order | ForEach-Object { $byId[$_] })
+    }
+    if ($tickets.Count -gt 0) {
+        Write-Log "$($tickets.Count) ticket(s) ouvert(s) non traité(s)" -Level Info
+    }
+    return $tickets
 }
 
 function Get-TicketRecord {
@@ -1421,7 +1454,7 @@ function Invoke-FrenchRewrite {
             options  = @{ num_ctx = 2048; temperature = 0.1 }
         }
         $uri = "$($script:Config.OllamaUrl.TrimEnd('/'))/api/chat"
-        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec 90
+        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec ([int]$script:Config.RewriteTimeoutSec)
         $out = [string](Get-Prop (Get-Prop $res "message") "content")
         if (-not $out) { $out = [string](Get-Prop $res "response") }
         $out = [regex]::Replace($out, '(?s)<think>.*?</think>', '')
@@ -2547,7 +2580,7 @@ Formulaire Arrivee / Nouvel arrivant = creation compte. IGNORE les cases vides (
     $category = ""
     $summary = ""
     try {
-        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec 90
+        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec ([int]$script:Config.ClassifyTimeoutSec)
         $text = [string](Get-Prop (Get-Prop $res "message") "content")
         if (-not $text) { $text = [string](Get-Prop $res "response") }
         $text = $text -replace '(?s)<think>.*?</think>', ''
@@ -7518,7 +7551,7 @@ function Invoke-SolutionMemo {
         options  = @{ temperature = 0.1; num_ctx = 4096 }
     }
     $uri = "$($script:Config.OllamaUrl.TrimEnd('/'))/api/chat"
-    $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec 90
+    $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec ([int]$script:Config.MemoTimeoutSec)
     $text = [string](Get-Prop (Get-Prop $res "message") "content")
     if (-not $text) { $text = [string](Get-Prop $res "response") }
     $text = $text -replace '(?s)<think>.*?</think>', ''
@@ -8730,8 +8763,9 @@ function Clear-MailSignature {
     $m = [regex]::Match($t, '(?i)\b(cordialement|bien cordialement|bon week[\s\-]*end|bonne journ|cdlt)\b')
     if ($m.Success -and $m.Index -gt 12) { $t = $t.Substring(0, $m.Index) }
     $t = [regex]::Replace($t, '(?i)\b0\d(?:[\s.\-/]?\d{2}){4}\b', ' ')
-    $t = [regex]::Replace($t, '(?i)\bwww\.exemple\.fr\S*', ' ')
-    $t = [regex]::Replace($t, '(?i)organisation exemple', ' ')
+    foreach ($sigPat in @($script:Config.MailSignatureStripPatterns)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$sigPat)) { $t = [regex]::Replace($t, ('(?i)' + [string]$sigPat), ' ') }
+    }
     $t = [regex]::Replace($t, '(?i)\d{1,3},\s*rue\s+\S+(?:\s+\S+){0,6}', ' ')
     $t = [regex]::Replace($t, '(?i)technicien\s+b[aâ]timent', ' ')
     $t = ($t -replace '[ \t]+', ' ').Trim(' ', ',', '-', '.', "`n", "`r")

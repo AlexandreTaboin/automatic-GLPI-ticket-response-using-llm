@@ -53,6 +53,12 @@
     MaxToolRounds     = 15
     # Délai maximal d'un appel au modèle, en secondes.
     AgentTimeoutSec   = 1800000
+    # Délais (s) des appels secondaires au modèle : reformulation en français,
+    # classement ITIL, rédaction des fiches mémo. Augmentez-les sur une machine
+    # sans GPU (ex. 9000 ou 90000) si le journal signale des dépassements de délai.
+    RewriteTimeoutSec  = 90
+    ClassifyTimeoutSec = 90
+    MemoTimeoutSec     = 90
 
     # Modèle vision local pour lire les photos jointes ('' = désactivé).
     # Ex. : ollama pull qwen2.5vl:7b   (CPU, ~6-8 Go)
@@ -93,6 +99,9 @@
     DryRun            = $true
     # $true = affiche prompts et réponses complètes dans la console.
     DevMode           = $false
+    # Statuts GLPI des tickets à traiter : 1 = nouveau, 2 = en cours (attribué).
+    # Ajoutez 2 si vos tickets passent « en cours » avant que Myrtille les voie.
+    TicketStatuses    = @(1)
     # Intervalle entre deux cycles de lecture des tickets, en secondes.
     PollIntervalSec   = 30
     # Fichier journal.
@@ -142,6 +151,12 @@
     # Expression régulière : étiquettes [entre crochets] du titre ignorées pour la
     # recherche web (insensible à la casse). '' = ne rien ignorer.
     SearchTitleTagIgnorePattern = '^(mairie|organisation|acc-|\d{4,})'
+    # Expressions régulières retirées des signatures de mail avant analyse
+    # (site web, nom de la structure…), insensibles à la casse.
+    MailSignatureStripPatterns = @(
+        '\bwww\.exemple\.fr\S*',
+        'organisation exemple'
+    )
     # Myrtille répond quand un technicien la mentionne dans un suivi.
     EnableMyrtilleMentions  = $true
 

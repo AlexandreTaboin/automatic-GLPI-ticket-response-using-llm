@@ -1,0 +1,3 @@
+# Configuration locale (jetons, secrets) : ne jamais versionner
+Myrtille.config.psd1
+*.local.psd1

@@ -1,4 +1,4 @@
-#requires -Version 5.1
+﻿#requires -Version 5.1
 <#
 .SYNOPSIS
     Relais v4 — agent GLPI local (Ollama + outils réels).
@@ -67,9 +67,13 @@
 .PARAMETER TeamsLogin
     Connecte le compte Office de Myrtille (une fois) pour le chat Teams de l'equipe.
 
+.PARAMETER ConfigPath
+    Fichier de configuration .psd1. Par defaut : Myrtille.config.psd1 a cote du script.
+    Modele : Myrtille.config.example.psd1. Les cles absentes prennent les valeurs par defaut.
+
 .NOTES
     Auteur  : Alexandre TABOIN  https://taboin.fr
-    Version : 4.17.0
+    Version : 4.18.0
 #>
 [CmdletBinding()]
 param(
@@ -90,7 +94,8 @@ param(
     [int]$MemoLimit = 4000,
     [switch]$MigrateMemosToKb,
     [switch]$PurgeExcludedMemos,
-    [switch]$TeamsLogin
+    [switch]$TeamsLogin,
+    [string]$ConfigPath = ''
 )
 
 
@@ -106,108 +111,313 @@ try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-#region CONFIGURATION — éditez ces variables
-$script:Config = @{
-    GlpiApiUrl        = 'http://glpi.exemple.local/apirest.php'
-    GlpiAppToken      = 'VOTRE_APP_TOKEN'
-    GlpiUserToken     = 'VOTRE_USER_TOKEN'
-    GlpiAideToken     = 'VOTRE_USER_TOKEN_AIDE'
-    ProcessedMarker   = 8
+#region CONFIGURATION — chargée depuis Myrtille.config.psd1
+# Les réglages propres à votre structure ne se modifient plus ici :
+# copiez Myrtille.config.example.psd1 en Myrtille.config.psd1 (à côté du script)
+# ou passez -ConfigPath. Les clés absentes du fichier prennent les valeurs ci-dessous.
 
-    OllamaUrl         = 'http://localhost:11434'
-    AgentModel        = 'qwen3.5:9b'
-    UseNativeTools    = $true
-    Think             = $false
-    # Le modele accepte jusqu'a 262144 tokens. 16384 suffit pour le prompt,
-    # les extraits (base GLPI, docs) et plusieurs tours d'outils.
-    # Au-dela, le prefill ralentit surtout sans GPU. Les fiches sont cherchees, pas injectees en bloc.
-    NumCtx            = 16384
+# Valeurs par défaut intégrées (identiques à la v4.17.0).
+function Get-RelaisDefaultConfig {
+    return @{
+        GlpiApiUrl        = 'http://glpi.exemple.local/apirest.php'
+        GlpiAppToken      = 'VOTRE_APP_TOKEN'
+        GlpiUserToken     = 'VOTRE_USER_TOKEN'
+        GlpiAideToken     = 'VOTRE_USER_TOKEN_AIDE'
+        ProcessedMarker   = 8
 
-    SearxngUrl        = 'http://localhost:8888/search'
-    EnableWebSearch   = $true
-    WebResultsCount   = 4
-    WebPageMaxChars   = 2500
-    WebPageMaxFetch   = 3
-    SearchLanguage    = 'fr'
-    ShowSources       = $true
+        OllamaUrl         = 'http://localhost:11434'
+        AgentModel        = 'qwen3.5:9b'
+        UseNativeTools    = $true
+        Think             = $false
+        # Le modele accepte jusqu'a 262144 tokens. 16384 suffit pour le prompt,
+        # les extraits (base GLPI, docs) et plusieurs tours d'outils.
+        # Au-dela, le prefill ralentit surtout sans GPU. Les fiches sont cherchees, pas injectees en bloc.
+        NumCtx            = 16384
 
-    MaxToolRounds     = 15
-    AgentTimeoutSec   = 1800000
-    PollIntervalSec   = 30
+        SearxngUrl        = 'http://localhost:8888/search'
+        EnableWebSearch   = $true
+        WebResultsCount   = 4
+        WebPageMaxChars   = 2500
+        WebPageMaxFetch   = 3
+        SearchLanguage    = 'fr'
+        ShowSources       = $true
 
-    LogFile           = 'C:\Scripts\GLPI_Agent.log'
-    MemoryFile        = 'C:\Scripts\GLPI_LastTicket.txt'
-    DevMode           = $false
-    DryRun            = $true
+        MaxToolRounds     = 15
+        AgentTimeoutSec   = 1800000
+        PollIntervalSec   = 30
 
-    # Office 365 / Microsoft Graph — agendas techniciens
-    # Entra ID > Inscription d'application > secret client
-    # Permissions *application* (consentement admin) :
-    #   Calendars.Read  Calendars.ReadWrite
-    EnableCalendar    = $false
-    GraphTenantId     = "00000000-0000-0000-0000-000000000000"
-    GraphClientId     = "00000000-0000-0000-0000-000000000000"
-    GraphClientSecret = "VOTRE_SECRET_CLIENT"
-    GraphOrganizerUpn = "assistant@exemple.fr"
-    GraphTechUpns     = @(
-    "technicien.un@exemple.fr",
-    "technicien.deux@exemple.fr"
-    )
-    GraphTimezone     = "Romance Standard Time"
-    GraphSlotMinutes  = 60
-    GraphSetupMinutes = 15
-    GraphDaysAhead    = 10
-    GraphMaxSlots     = 4
-    GraphMorningStart = "08:30"
-    GraphMorningEnd   = "12:00"
-    GraphAfternoonStart = "13:30"
-    GraphAfternoonEnd   = "17:00"
-    EnableMyrtilleMentions = $true
-    EnableMemos            = $true
+        LogFile           = 'C:\Scripts\GLPI_Agent.log'
+        MemoryFile        = 'C:\Scripts\GLPI_LastTicket.txt'
+        DevMode           = $false
+        DryRun            = $true
 
-    # Base de connaissance GLPI (KnowbaseItem), en plus des fiches memo.
-    EnableGlpiKb           = $true
-    GlpiKbMaxHits          = 4
-    GlpiKbCacheMin         = 20
-    GlpiKbCatalogMax       = 2500
+        # Office 365 / Microsoft Graph — agendas techniciens
+        EnableCalendar    = $false
+        GraphTenantId     = "00000000-0000-0000-0000-000000000000"
+        GraphClientId     = "00000000-0000-0000-0000-000000000000"
+        GraphClientSecret = "VOTRE_SECRET_CLIENT"
+        GraphOrganizerUpn = "assistant@exemple.fr"
+        GraphTechUpns     = @(
+            "technicien.un@exemple.fr",
+            "technicien.deux@exemple.fr"
+        )
+        GraphTimezone     = "Romance Standard Time"
+        GraphSlotMinutes  = 60
+        GraphSetupMinutes = 15
+        GraphDaysAhead    = 10
+        GraphMaxSlots     = 4
+        GraphMorningStart = "08:30"
+        GraphMorningEnd   = "12:00"
+        GraphAfternoonStart = "13:30"
+        GraphAfternoonEnd   = "17:00"
+        EnableMyrtilleMentions = $true
+        EnableMemos            = $true
 
-    # Documentation interne : Word, PDF, Excel, PowerPoint, texte, images.
-    # Deposez les fichiers ici (sous-dossiers compris). Le script ne modifie pas ces fichiers.
-    EnableInternalDocs     = $true
-    InternalDocsPath       = 'C:\Scripts\Docs'
-    DocsMaxHits            = 3
-    DocsExcerptChars       = 700
-    DocsIndexChars         = 5000
-    DocsMaxFiles           = 400
+        # Base de connaissance GLPI (KnowbaseItem), en plus des fiches memo.
+        EnableGlpiKb           = $true
+        GlpiKbMaxHits          = 4
+        GlpiKbCacheMin         = 20
+        GlpiKbCatalogMax       = 2500
+        GlpiKbCategoryName     = 'Relais'
+        GlpiKbCategoryComment  = 'Fiches memo publiees par Myrtille'
 
-    # Teams : compte Office de Myrtille (il lui faut une licence Teams).
-    # Le secret d'application ne peut PAS envoyer de message (interdit par Graph).
-    # Sur l'appli Entra : flux clients publics = Oui, permissions deleguees
-    # Chat.ReadWrite + User.Read + offline_access, consentement admin.
-    # Puis : Start-GlpiIa.ps1 -TeamsLogin  (compte Myrtille)
-    # Coller l'id du chat d'equipe dans TeamsChatId, EnableTeams = $true.
-    EnableTeams       = $false
-    MyrtilleMail      = "assistant@exemple.fr"
-    TeamsAllowedMails = @(
-    "technicien.un@exemple.fr",
-    "technicien.deux@exemple.fr"
-    )
-        # Nom GLPI du technicien si son mail GLPI n'est pas le mail Teams.
-    # Cle = adresse Teams (celle de TeamsAllowedMails). Valeur = nom dans GLPI.
-    TeamsGlpiNames = @{
-    "technicien.un@exemple.fr" = "Prenom NOM"
+        # Documentation interne : Word, PDF, Excel, PowerPoint, texte, images.
+        EnableInternalDocs     = $true
+        InternalDocsPath       = 'C:\Scripts\Docs'
+        DocsMaxHits            = 3
+        DocsExcerptChars       = 700
+        DocsIndexChars         = 5000
+        DocsMaxFiles           = 400
+
+        # Teams : compte Office de Myrtille (il lui faut une licence Teams).
+        EnableTeams       = $false
+        MyrtilleMail      = "assistant@exemple.fr"
+        TeamsAllowedMails = @(
+            "technicien.un@exemple.fr",
+            "technicien.deux@exemple.fr"
+        )
+        # Cle = adresse Teams (celle de TeamsAllowedMails). Valeur = nom dans GLPI.
+        TeamsGlpiNames = @{
+            "technicien.un@exemple.fr" = "Prenom NOM"
+        }
+
+        # Vision locale (Ollama).
+        VisionModel        = "qwen2.5vl:7b"
+        MaxTicketImages    = 3
+        MaxTicketFiles     = 4
+        MaxFileBytes       = 6000000
+        MaxFileChars       = 4000
+        VisionTimeoutSec   = 18000
+
+        # Organisation (formulations des prompts).
+        OrganisationType        = 'mairie'
+        OrganisationDescription = "d'une mairie"
+        SearchTitleTagIgnorePattern = '^(mairie|organisation|acc-|\d{4,})'
+
+        # Regles de pre-classement ITIL (chemins de VOTRE arbre de categories GLPI).
+        ItilKeywordRules              = @()
+        EnableBuiltinItilKeywordRules = $true
+        OnboardingExtraPatterns       = @('formulaire\.exemple\.fr/todos')
+        XdematRootPath                = 'Ordinateur > Applications > SPL'
+        # Duree (min) de conservation de la liste des categories ITIL. 0 = rechargee a chaque cycle.
+        ItilCategoryCacheMin          = 0
+        # Statuts GLPI des tickets a traiter (1 = nouveau, 2 = en cours...).
+        TicketStatuses                = @(1)
+        # Delais (s) des appels Ollama secondaires : reformulation, classement, fiche memo.
+        RewriteTimeoutSec             = 90
+        ClassifyTimeoutSec            = 90
+        MemoTimeoutSec                = 90
+        # Motifs retires des signatures de mail (site web, nom de la structure).
+        MailSignatureStripPatterns    = @('\bwww\.exemple\.fr\S*', 'organisation exemple')
+        XdematAppCatalog              = @(
+            @{ Key = "xactes";        Path = "Ordinateur > Applications > SPL > xActes" }
+            @{ Key = "xcadastre";     Path = "Ordinateur > Applications > SPL > xCadastre" }
+            @{ Key = "xcesar";        Path = "Ordinateur > Applications > SPL > xCesar" }
+            @{ Key = "xcontact";      Path = "Ordinateur > Applications > SPL > xContact" }
+            @{ Key = "xconvoc";       Path = "Ordinateur > Applications > SPL > xConvoc" }
+            @{ Key = "xelec";         Path = "Ordinateur > Applications > SPL > xElec" }
+            @{ Key = "xenquetes";     Path = "Ordinateur > Applications > SPL > xEnquetes" }
+            @{ Key = "xfluco";        Path = "Ordinateur > Applications > SPL > xFluco" }
+            @{ Key = "xmanager";      Path = "Ordinateur > Applications > SPL > xManager" }
+            @{ Key = "xmarches";      Path = "Ordinateur > Applications > SPL > xMarches" }
+            @{ Key = "xparaph";       Path = "Ordinateur > Applications > SPL > Xparaph" }
+            @{ Key = "xpostit";       Path = "Ordinateur > Applications > SPL > xPostit" }
+            @{ Key = "xrecensement";  Path = "Ordinateur > Applications > SPL > xRecensement" }
+            @{ Key = "xsip";          Path = "Ordinateur > Applications > SPL > xSip" }
+            @{ Key = "xsms";          Path = "Ordinateur > Applications > SPL > xSms" }
+            @{ Key = "xfactures";     Path = "Ordinateur > Applications > SPL > xFactures" }
+            @{ Key = "xurba";         Path = "Ordinateur > Applications > SPL > xUrba" }
+            @{ Key = "xwork";         Path = "Ordinateur > Applications > SPL > xWork" }
+        )
+    }
+}
+
+# Cles obligatoires : doivent figurer (non vides) dans le fichier de configuration.
+$script:RelaisRequiredConfigKeys = @('GlpiApiUrl', 'GlpiAppToken', 'GlpiUserToken', 'GlpiAideToken')
+
+function Get-RelaisConfigKind {
+    param($Value)
+    if ($null -eq $Value) { return 'null' }
+    if ($Value -is [bool]) { return 'bool' }
+    if ($Value -is [string]) { return 'string' }
+    if ($Value -is [System.Collections.IDictionary]) { return 'hashtable' }
+    if ($Value -is [System.Array]) { return 'array' }
+    if ($Value -is [int] -or $Value -is [long] -or $Value -is [double] -or $Value -is [decimal] -or $Value -is [int16] -or $Value -is [byte]) { return 'number' }
+    return 'other'
+}
+
+function Import-RelaisConfig {
+    param([string]$Path)
+
+    $defaults = Get-RelaisDefaultConfig
+
+    if ([string]::IsNullOrWhiteSpace($Path)) {
+        throw "Configuration : aucun chemin de fichier de configuration. Utilisez -ConfigPath."
+    }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        $exampleHint = Join-Path (Split-Path -Parent $Path) 'Myrtille.config.example.psd1'
+        throw ("Configuration introuvable : '{0}'. Copiez '{1}' en '{0}', adaptez les valeurs, ou indiquez un autre fichier avec -ConfigPath." -f $Path, $exampleHint)
     }
 
-    # Vision locale (Ollama). qwen3.5:9b ne voit pas les images.
-    # Ex. : ollama pull qwen2.5vl:7b   (CPU, ~6-8 Go)
-    VisionModel        = "qwen2.5vl:7b"
-    MaxTicketImages    = 3
-    MaxTicketFiles     = 4
-    MaxFileBytes       = 6000000
-    MaxFileChars       = 4000
-    VisionTimeoutSec   = 18000
-    
+    $user = $null
+    try {
+        $user = Import-PowerShellDataFile -LiteralPath $Path -ErrorAction Stop
+    } catch {
+        throw ("Configuration illisible : '{0}'. Verifiez la syntaxe du fichier .psd1 (une table @{{ ... }}, valeurs litterales uniquement). Detail : {1}" -f $Path, $_.Exception.Message)
     }
+    if ($null -eq $user -or -not ($user -is [System.Collections.IDictionary])) {
+        throw ("Configuration invalide : '{0}' doit contenir une table @{{ ... }}." -f $Path)
+    }
+
+    $errors = New-Object System.Collections.Generic.List[string]
+    $merged = @{}
+    foreach ($k in @($defaults.Keys)) { $merged[$k] = $defaults[$k] }
+
+    foreach ($k in @($user.Keys)) {
+        $key = [string]$k
+        $val = $user[$k]
+        if (-not $defaults.ContainsKey($key)) {
+            Write-Warning ("Configuration : cle inconnue '{0}' ignoree (faute de frappe ?)." -f $key)
+            continue
+        }
+        $want = Get-RelaisConfigKind $defaults[$key]
+        $got = Get-RelaisConfigKind $val
+        if ($want -eq 'array' -and ($got -eq 'string' -or $got -eq 'null' -or $got -eq 'hashtable')) {
+            $val = @($val | Where-Object { $null -ne $_ })
+            $got = 'array'
+        }
+        if ($want -eq 'hashtable' -and $got -eq 'null') { $val = @{}; $got = 'hashtable' }
+        if ($want -eq 'string' -and $got -eq 'null') { $val = ''; $got = 'string' }
+        if ($want -ne $got) {
+            $label = @{ bool = '$true ou $false'; string = 'un texte entre guillemets'; number = 'un nombre'; array = 'une liste @( ... )'; hashtable = 'une table @{ ... }' }[$want]
+            [void]$errors.Add(("cle '{0}' : valeur de type incorrect, attendu {1}." -f $key, $label))
+            continue
+        }
+        if ($want -eq 'number' -and $defaults[$key] -is [int] -and $val -isnot [int]) {
+            try { $val = [int]$val } catch { [void]$errors.Add(("cle '{0}' : nombre entier attendu." -f $key)); continue }
+        }
+        $merged[$key] = $val
+    }
+
+    foreach ($key in $script:RelaisRequiredConfigKeys) {
+        $present = $false
+        foreach ($k in @($user.Keys)) { if ([string]$k -eq $key) { $present = $true; break } }
+        if (-not $present) {
+            [void]$errors.Add(("cle obligatoire '{0}' absente." -f $key))
+        } elseif ([string]::IsNullOrWhiteSpace([string]$merged[$key])) {
+            [void]$errors.Add(("cle obligatoire '{0}' vide." -f $key))
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$merged.GlpiApiUrl) -and ([string]$merged.GlpiApiUrl) -notmatch '^(?i)https?://') {
+        [void]$errors.Add(("cle 'GlpiApiUrl' : doit commencer par http:// ou https:// (valeur : '{0}')." -f $merged.GlpiApiUrl))
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$merged.OllamaUrl) -and ([string]$merged.OllamaUrl) -notmatch '^(?i)https?://') {
+        [void]$errors.Add(("cle 'OllamaUrl' : doit commencer par http:// ou https:// (valeur : '{0}')." -f $merged.OllamaUrl))
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$merged.AgentModel)) {
+        [void]$errors.Add("cle 'AgentModel' vide : indiquez un modele Ollama (ex. 'qwen3.5:9b').")
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$merged.LogFile)) {
+        [void]$errors.Add("cle 'LogFile' vide : indiquez un chemin de journal.")
+    }
+    if ([string]::IsNullOrWhiteSpace([string]$merged.MemoryFile)) {
+        [void]$errors.Add("cle 'MemoryFile' vide : indiquez un chemin (son dossier sert aux fichiers d'etat).")
+    }
+    if (-not [string]::IsNullOrWhiteSpace([string]$merged.SearchTitleTagIgnorePattern)) {
+        try { [void]([regex][string]$merged.SearchTitleTagIgnorePattern) } catch {
+            [void]$errors.Add(("cle 'SearchTitleTagIgnorePattern' : expression reguliere invalide ({0})." -f $_.Exception.Message))
+        }
+    }
+
+    foreach ($pat in @($merged.OnboardingExtraPatterns)) {
+        try { [void]([regex][string]$pat) } catch {
+            [void]$errors.Add(("cle 'OnboardingExtraPatterns' : expression reguliere invalide '{0}'." -f $pat))
+        }
+    }
+    foreach ($pat in @($merged.MailSignatureStripPatterns)) {
+        try { [void]([regex][string]$pat) } catch {
+            [void]$errors.Add(("cle 'MailSignatureStripPatterns' : expression reguliere invalide '{0}'." -f $pat))
+        }
+    }
+    foreach ($st in @($merged.TicketStatuses)) {
+        if ("$st" -notmatch '^\d+$') { [void]$errors.Add(("cle 'TicketStatuses' : statut GLPI numerique attendu (valeur : '{0}')." -f $st)) }
+    }
+    foreach ($tk in @('RewriteTimeoutSec', 'ClassifyTimeoutSec', 'MemoTimeoutSec')) {
+        if ([int]$merged[$tk] -le 0) { [void]$errors.Add(("cle '{0}' : delai en secondes strictement positif attendu." -f $tk)) }
+    }
+    $ruleNo = 0
+    foreach ($rule in @($merged.ItilKeywordRules)) {
+        $ruleNo++
+        if (-not ($rule -is [System.Collections.IDictionary]) -or [string]::IsNullOrWhiteSpace([string]$rule['Pattern']) -or [string]::IsNullOrWhiteSpace([string]$rule['Category'])) {
+            [void]$errors.Add(("cle 'ItilKeywordRules' : regle n{0} invalide, attendu @{{ Pattern = '...'; Category = '...' }}." -f $ruleNo))
+            continue
+        }
+        try { [void]([regex][string]$rule['Pattern']) } catch {
+            [void]$errors.Add(("cle 'ItilKeywordRules' : regle n{0}, expression reguliere invalide '{1}'." -f $ruleNo, $rule['Pattern']))
+        }
+    }
+    $appNo = 0
+    foreach ($app in @($merged.XdematAppCatalog)) {
+        $appNo++
+        if (-not ($app -is [System.Collections.IDictionary]) -or [string]::IsNullOrWhiteSpace([string]$app['Key']) -or [string]::IsNullOrWhiteSpace([string]$app['Path'])) {
+            [void]$errors.Add(("cle 'XdematAppCatalog' : entree n{0} invalide, attendu @{{ Key = 'xnom'; Path = 'Chemin > ITIL' }}." -f $appNo))
+        }
+    }
+
+    if ($errors.Count -gt 0) {
+        throw ("Configuration invalide ('{0}') :`n  - {1}" -f $Path, ($errors -join "`n  - "))
+    }
+
+    foreach ($key in @('GlpiAppToken', 'GlpiUserToken', 'GlpiAideToken')) {
+        if ([string]$merged[$key] -match '^VOTRE_') {
+            Write-Warning ("Configuration : '{0}' contient encore la valeur d'exemple. GLPI refusera la connexion." -f $key)
+        }
+    }
+    if ($merged.EnableWebSearch -and [string]::IsNullOrWhiteSpace([string]$merged.SearxngUrl)) {
+        Write-Warning "Configuration : EnableWebSearch = `$true mais SearxngUrl est vide."
+    }
+    if ($merged.EnableInternalDocs -and [string]::IsNullOrWhiteSpace([string]$merged.InternalDocsPath)) {
+        Write-Warning "Configuration : EnableInternalDocs = `$true mais InternalDocsPath est vide."
+    }
+    if (($merged.EnableCalendar -or $merged.EnableTeams) -and ([string]$merged.GraphClientSecret -match '^VOTRE_' -or [string]$merged.GraphTenantId -eq '00000000-0000-0000-0000-000000000000')) {
+        Write-Warning "Configuration : agenda/Teams actives mais GraphTenantId / GraphClientSecret sont encore des valeurs d'exemple."
+    }
+
+    return $merged
+}
+
+if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
+    $relaisScriptDir = $PSScriptRoot
+    if ([string]::IsNullOrWhiteSpace($relaisScriptDir) -and $MyInvocation.MyCommand.Path) {
+        $relaisScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    }
+    if ([string]::IsNullOrWhiteSpace($relaisScriptDir)) { $relaisScriptDir = (Get-Location).Path }
+    $ConfigPath = Join-Path $relaisScriptDir 'Myrtille.config.psd1'
+} elseif (-not [System.IO.Path]::IsPathRooted($ConfigPath)) {
+    $ConfigPath = Join-Path (Get-Location).Path $ConfigPath
+}
+$script:ConfigPath = $ConfigPath
+$script:Config = Import-RelaisConfig -Path $ConfigPath
 
 #endregion
 
@@ -221,6 +431,7 @@ $script:TeamsAccess = $null
 $script:TeamsAccessExpires = [datetime]::MinValue
 $script:MentionedTickets = @{}
 $script:ItilCategories = @()
+$script:ItilCategoriesTime = [datetime]::MinValue
 $script:MemoStoreCache = $null
 $script:MemoStoreStamp = ""
 $script:GlpiKbCatalog = $null
@@ -604,6 +815,17 @@ function Get-GlpiMyId {
     return 0
 }
 
+# L'id GLPI d'un jeton utilisateur ne change pas : on le garde pour la duree du processus
+# (evite un getFullSession par compte a chaque tour de boucle, soit toutes les 5 s avec Teams).
+$script:GlpiMyIdCache = @{}
+function Get-GlpiMyIdCached {
+    param([string]$SessionToken, [string]$CacheKey)
+    if ($CacheKey -and $script:GlpiMyIdCache.ContainsKey($CacheKey)) { return [int]$script:GlpiMyIdCache[$CacheKey] }
+    $id = Get-GlpiMyId -SessionToken $SessionToken
+    if ($CacheKey -and $id -gt 0) { $script:GlpiMyIdCache[$CacheKey] = $id }
+    return $id
+}
+
 function Get-CreatedGlpiId {
     param($Response)
     if ($null -eq $Response) { return 0 }
@@ -724,42 +946,56 @@ function Convert-InlineMd {
 #region GLPI API
 function Get-NewUnprocessedTickets {
     param([string]$SessionToken)
-    $uri = "$($script:Config.GlpiApiUrl)/search/Ticket?" +
-        "criteria[0][field]=12&criteria[0][searchtype]=equals&criteria[0][value]=1&" +
-        "criteria[1][link]=AND&criteria[1][field]=9&criteria[1][searchtype]=notequals&criteria[1][value]=$($script:Config.ProcessedMarker)&" +
-        "forcedisplay[0]=2&forcedisplay[1]=1&forcedisplay[2]=12&forcedisplay[3]=9&" +
-        "sort=2&order=ASC&range=0-49"
-    try {
-        $res = Invoke-JsonRequest -Uri $uri -Headers (Get-AuthHeaders $SessionToken)
-        Write-Dev "GLPI search/Ticket" ($(if ($null -eq $res) { "<null>" } else { $res | ConvertTo-Json -Depth 8 -Compress }))
+    # Statuts GLPI cherches (TicketStatuses) : 1 = nouveau, 2 = en cours (attribue)...
+    # Un mail GLPI passe parfois en cours avant que Relais le voie. Le marqueur traite reste le filtre.
+    $statuses = @(@($script:Config.TicketStatuses) | Where-Object { "$_" -match '^\d+$' } | ForEach-Object { [int]$_ })
+    if ($statuses.Count -eq 0) { $statuses = @(1) }
+    $byId = @{}
+    $order = New-Object System.Collections.Generic.List[int]
+    foreach ($st in $statuses) {
+        $uri = "$($script:Config.GlpiApiUrl)/search/Ticket?" +
+            "criteria[0][field]=12&criteria[0][searchtype]=equals&criteria[0][value]=$st&" +
+            "criteria[1][link]=AND&criteria[1][field]=9&criteria[1][searchtype]=notequals&criteria[1][value]=$($script:Config.ProcessedMarker)&" +
+            "forcedisplay[0]=2&forcedisplay[1]=1&forcedisplay[2]=12&forcedisplay[3]=9&" +
+            "sort=2&order=ASC&range=0-49"
+        try {
+            $res = Invoke-JsonRequest -Uri $uri -Headers (Get-AuthHeaders $SessionToken)
+            Write-Dev "GLPI search/Ticket statut $st" ($(if ($null -eq $res) { "<null>" } else { $res | ConvertTo-Json -Depth 8 -Compress }))
 
-        # GLPI renvoie parfois un tableau d'erreur ["ERROR_…", "message"]
-        if ($res -is [System.Array]) {
-            Write-Log "Recherche tickets : $($res -join ' | ')" -Level Error
-            return @()
-        }
-
-        $data  = Get-Prop $res "data"
-        $total = Get-Prop $res "totalcount"
-        if ($null -eq $data -or (@($data).Count -eq 0) -or ($null -ne $total -and [int]$total -eq 0)) {
-            return @()
-        }
-
-        $tickets = @()
-        foreach ($item in @($data)) {
-            $id = Get-Prop $item "2"
-            if ($null -eq $id -or "$id" -eq "") { continue }
-            $tickets += [PSCustomObject]@{
-                Id    = [int]$id
-                Title = [string](Get-Prop $item "1")
+            # GLPI renvoie parfois un tableau d'erreur ["ERROR_…", "message"]
+            if ($res -is [System.Array]) {
+                Write-Log "Recherche tickets statut $st : $($res -join ' | ')" -Level Error
+                continue
             }
+
+            $data  = Get-Prop $res "data"
+            $total = Get-Prop $res "totalcount"
+            if ($null -eq $data -or (@($data).Count -eq 0) -or ($null -ne $total -and [int]$total -eq 0)) { continue }
+
+            foreach ($item in @($data)) {
+                $id = Get-Prop $item "2"
+                if ($null -eq $id -or "$id" -eq "") { continue }
+                $iid = [int]$id
+                if ($byId.ContainsKey($iid)) { continue }
+                $byId[$iid] = [PSCustomObject]@{
+                    Id    = $iid
+                    Title = [string](Get-Prop $item "1")
+                }
+                $order.Add($iid)
+            }
+        } catch {
+            Write-Log "Recherche tickets statut $st : $($_.Exception.Message)" -Level Error
         }
-        Write-Log "$($tickets.Count) ticket(s) nouveau(x) non traité(s)" -Level Info
-        return $tickets
-    } catch {
-        Write-Log "Recherche tickets : $($_.Exception.Message)" -Level Error
-        return @()
     }
+    if ($statuses.Count -gt 1) {
+        $tickets = @($byId.Values | Sort-Object Id)
+    } else {
+        $tickets = @($order | ForEach-Object { $byId[$_] })
+    }
+    if ($tickets.Count -gt 0) {
+        Write-Log "$($tickets.Count) ticket(s) ouvert(s) non traité(s)" -Level Info
+    }
+    return $tickets
 }
 
 function Get-TicketRecord {
@@ -1232,7 +1468,7 @@ function Invoke-FrenchRewrite {
             options  = @{ num_ctx = 2048; temperature = 0.1 }
         }
         $uri = "$($script:Config.OllamaUrl.TrimEnd('/'))/api/chat"
-        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec 90
+        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec ([int]$script:Config.RewriteTimeoutSec)
         $out = [string](Get-Prop (Get-Prop $res "message") "content")
         if (-not $out) { $out = [string](Get-Prop $res "response") }
         $out = [regex]::Replace($out, '(?s)<think>.*?</think>', '')
@@ -2084,6 +2320,7 @@ function Get-ItilCategories {
         }
     }
     $script:ItilCategories = @($acc)
+    $script:ItilCategoriesTime = Get-Date
     Write-Log ("Categories ITIL chargees : {0}" -f $script:ItilCategories.Count) -Level $(if ($script:ItilCategories.Count -gt 0) { "Success" } else { "Warning" })
     return @($script:ItilCategories)
 }
@@ -2176,26 +2413,10 @@ function Format-ItilCategoryList {
 }
 
 function Get-XdematAppCatalog {
-    return @(
-        @{ Key = "xactes";        Path = "Ordinateur > Applications > SPL > xActes" }
-        @{ Key = "xcadastre";     Path = "Ordinateur > Applications > SPL > xCadastre" }
-        @{ Key = "xcesar";        Path = "Ordinateur > Applications > SPL > xCesar" }
-        @{ Key = "xcontact";      Path = "Ordinateur > Applications > SPL > xContact" }
-        @{ Key = "xconvoc";       Path = "Ordinateur > Applications > SPL > xConvoc" }
-        @{ Key = "xelec";         Path = "Ordinateur > Applications > SPL > xElec" }
-        @{ Key = "xenquetes";     Path = "Ordinateur > Applications > SPL > xEnquetes" }
-        @{ Key = "xfluco";        Path = "Ordinateur > Applications > SPL > xFluco" }
-        @{ Key = "xmanager";      Path = "Ordinateur > Applications > SPL > xManager" }
-        @{ Key = "xmarches";      Path = "Ordinateur > Applications > SPL > xMarches" }
-        @{ Key = "xparaph";       Path = "Ordinateur > Applications > SPL > Xparaph" }
-        @{ Key = "xpostit";       Path = "Ordinateur > Applications > SPL > xPostit" }
-        @{ Key = "xrecensement";  Path = "Ordinateur > Applications > SPL > xRecensement" }
-        @{ Key = "xsip";          Path = "Ordinateur > Applications > SPL > xSip" }
-        @{ Key = "xsms";          Path = "Ordinateur > Applications > SPL > xSms" }
-        @{ Key = "xfactures";     Path = "Ordinateur > Applications > SPL > xFactures" }
-        @{ Key = "xurba";         Path = "Ordinateur > Applications > SPL > xUrba" }
-        @{ Key = "xwork";         Path = "Ordinateur > Applications > SPL > xWork" }
-    )
+    # Catalogue lu dans la configuration (XdematAppCatalog).
+    return @(@($script:Config.XdematAppCatalog) | Where-Object {
+        $_ -is [System.Collections.IDictionary] -and -not [string]::IsNullOrWhiteSpace([string]$_['Key']) -and -not [string]::IsNullOrWhiteSpace([string]$_['Path'])
+    })
 }
 
 function Find-XdematAppHint {
@@ -2209,11 +2430,13 @@ function Find-XdematAppHint {
             [void]$hits.Add([string]$app.Path)
         }
     }
-    if ($raw -match '(?i)parapheur' -and -not ($hits -contains "Ordinateur > Applications > SPL > Xparaph")) {
-        [void]$hits.Add("Ordinateur > Applications > SPL > Xparaph")
+    $paraph = @(Get-XdematAppCatalog | Where-Object { [string]$_['Key'] -eq 'xparaph' } | Select-Object -First 1)
+    if ($paraph.Count -gt 0 -and $raw -match '(?i)parapheur' -and -not ($hits -contains [string]$paraph[0]['Path'])) {
+        [void]$hits.Add([string]$paraph[0]['Path'])
     }
     if ($hits.Count -gt 0) { return @($hits) }
-    if ($raw -match '(?i)xdemat|\bspl[- ]?x|\bspl\b') { return @("Ordinateur > Applications > SPL") }
+    $xRoot = [string]$script:Config.XdematRootPath
+    if ($xRoot -and $raw -match '(?i)xdemat|\bspl[- ]?x|\bspl\b') { return @($xRoot) }
     return @()
 }
 
@@ -2224,7 +2447,9 @@ function Test-IsOnboardingTicket {
     if ($blob -match '(?i)arriv[eé]e\s*#\s*\d+') { return $true }
     if ($blob -match '(?i)nouvelle demande d.{0,2}arriv[eé]e') { return $true }
     if ($blob -match '(?i)nouvel(le)? arrivant') { return $true }
-    if ($blob -match '(?i)formulaire\.exemple\.fr/todos') { return $true }
+    foreach ($pat in @($script:Config.OnboardingExtraPatterns)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$pat) -and $blob -match ('(?i)' + [string]$pat)) { return $true }
+    }
     if ($blob -match '(?i)d[eé]tails de la demande' -and $blob -match '(?i)date d.{0,2}arriv[eé]e') { return $true }
     return $false
 }
@@ -2240,6 +2465,14 @@ function Test-IsDepartureTicket {
 function Get-ItilKeywordHint {
     param($Title, $Content)
     $blob = "{0}`n{1}" -f $Title, $Content
+    # Regles propres a votre structure (configuration ItilKeywordRules), testees en premier.
+    foreach ($rule in @($script:Config.ItilKeywordRules)) {
+        if (-not ($rule -is [System.Collections.IDictionary])) { continue }
+        $rulePat = [string]$rule['Pattern']
+        $ruleCat = [string]$rule['Category']
+        if ($rulePat -and $ruleCat -and $blob -match ('(?i)' + $rulePat)) { return $ruleCat }
+    }
+    if (-not $script:Config.EnableBuiltinItilKeywordRules) { return "" }
     if (Test-IsDepartureTicket -Title $Title -Content $Content) { return "création compte > supression compte" }
     if (Test-IsOnboardingTicket -Title $Title -Content $Content) { return "création compte" }
     if ($blob -match '(?i)watchguard|endpoint security|malware|pup\b|potentiellement (malveillant|indesirable)') {
@@ -2326,8 +2559,10 @@ function Invoke-ClassifyTicketText {
         $hint = ""
     }
     if ($blob.Length -gt 1800) { $blob = $blob.Substring(0, 1800) }
+    $orgType = [string]$script:Config.OrganisationType
+    $orgRole = if ([string]::IsNullOrWhiteSpace($orgType)) { "Tu es un technicien informatique." } else { "Tu es un technicien informatique de $orgType." }
     $sys = @"
-Tu es un technicien informatique de mairie. Tu classes un ticket GLPI.
+$orgRole Tu classes un ticket GLPI.
 Tu ne classes PAS le premier logiciel cite. Tu classes la CAUSE.
 
 Methode, dans l ordre :
@@ -2360,7 +2595,7 @@ Formulaire Arrivee / Nouvel arrivant = creation compte. IGNORE les cases vides (
     $category = ""
     $summary = ""
     try {
-        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec 90
+        $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec ([int]$script:Config.ClassifyTimeoutSec)
         $text = [string](Get-Prop (Get-Prop $res "message") "content")
         if (-not $text) { $text = [string](Get-Prop $res "response") }
         $text = $text -replace '(?s)<think>.*?</think>', ''
@@ -3439,7 +3674,8 @@ function Get-SearchQueryFromTicket {
     }
     foreach ($m in [regex]::Matches([string]$Title, '\[([^\[\]]{3,80})\]')) {
         $p = $m.Groups[1].Value.Trim()
-        if ($p -match '(?i)^(mairie|organisation|acc-|\d{4,})') { continue }
+        $ignoreTag = [string]$script:Config.SearchTitleTagIgnorePattern
+        if ($ignoreTag -and $p -match ('(?i)' + $ignoreTag)) { continue }
         if (-not $bits.Contains($p)) { $bits.Add($p) }
     }
     if ($bits.Count -eq 0) {
@@ -6465,7 +6701,7 @@ function Test-SkipInternalDoc {
     if ($Relative -match '(?i)(^|\\)(\.git|node_modules)\\') { return $true }
     if ($Name -match '(?i)^(~\$.*|thumbs\.db|desktop\.ini|relais-.*\.(json|txt))$') { return $true }
     if ($Name -match '(?i)token|secret|password|credential|apikey') { return $true }
-    if ($Name -match '(?i)^myrtille\.ps1$|^start-glpi') { return $true }
+    if ($Name -match '(?i)^myrtille\.ps1$|^myrtille\.config.*\.psd1$|^start-glpi') { return $true }
     return $false
 }
 
@@ -7117,6 +7353,8 @@ function Get-RelaisKbEntityId {
 function Get-RelaisKbCategoryId {
     param([string]$SessionToken)
     if ($script:RelaisKbCategoryId -gt 0) { return $script:RelaisKbCategoryId }
+    $kbCatName = [string]$script:Config.GlpiKbCategoryName
+    if ([string]::IsNullOrWhiteSpace($kbCatName)) { $kbCatName = "Relais" }
     $rows = @()
     try {
         $raw = @(Invoke-JsonRequest -Uri "$($script:Config.GlpiApiUrl)/KnowbaseItemCategory/?range=0-199" -Headers (Get-AuthHeaders $SessionToken))
@@ -7131,7 +7369,7 @@ function Get-RelaisKbCategoryId {
     foreach ($row in $rows) {
         if ($row -is [string]) { continue }
         $name = [string](Get-Prop $row "name")
-        if ($name -eq "Relais") {
+        if ($name -eq $kbCatName) {
             try { $script:RelaisKbCategoryId = [int](Get-Prop $row "id") } catch { $script:RelaisKbCategoryId = 0 }
             if ($script:RelaisKbCategoryId -gt 0) { return $script:RelaisKbCategoryId }
         }
@@ -7139,11 +7377,11 @@ function Get-RelaisKbCategoryId {
     if (-not $script:Config.DryRun) {
         try {
             $res = Invoke-JsonRequest -Uri "$($script:Config.GlpiApiUrl)/KnowbaseItemCategory" -Method Post -Headers (Get-AuthHeaders $SessionToken) -BodyObject @{
-                input = @{ name = "Relais"; comment = "Fiches memo publiees par Myrtille" }
+                input = @{ name = $kbCatName; comment = [string]$script:Config.GlpiKbCategoryComment }
             }
             $script:RelaisKbCategoryId = Get-CreatedGlpiId $res
         } catch {
-            Write-Log ("Categorie Relais : {0}" -f $_.Exception.Message) -Level Warning
+            Write-Log ("Categorie {0} : {1}" -f $kbCatName, $_.Exception.Message) -Level Warning
             $script:RelaisKbCategoryId = 0
         }
     }
@@ -7313,7 +7551,9 @@ function Invoke-SolutionMemo {
     $cleanCtx = Remove-PrivateText $Context
     $cleanNote = Remove-PrivateText $TechNote
     if ($cleanCtx.Length -gt 1800) { $cleanCtx = $cleanCtx.Substring(0, 1800) }
-    $sys = "Tu rediges une fiche memo pour le support informatique d'une mairie. La fiche doit servir sur un prochain ticket du meme type. INTERDIT : nom de personne, prenom, email, telephone, nom de poste, nom de salle, adresse, identifiant, mot de passe, numero de ticket. Si personne n'explique ce qui a ete fait (simple cloture, rendez-vous sans methode), reponds uniquement {""keep"":false}. Sinon uniquement ce JSON : {""keep"":true,""symptom"":""probleme generique en une phrase"",""solution"":""etapes concretes"",""tags"":[""mot1"",""mot2""]}"
+    $orgDesc = [string]$script:Config.OrganisationDescription
+    $orgDesc = if ([string]::IsNullOrWhiteSpace($orgDesc)) { "" } else { " " + $orgDesc.Trim() }
+    $sys = "Tu rediges une fiche memo pour le support informatique$orgDesc. La fiche doit servir sur un prochain ticket du meme type. INTERDIT : nom de personne, prenom, email, telephone, nom de poste, nom de salle, adresse, identifiant, mot de passe, numero de ticket. Si personne n'explique ce qui a ete fait (simple cloture, rendez-vous sans methode), reponds uniquement {""keep"":false}. Sinon uniquement ce JSON : {""keep"":true,""symptom"":""probleme generique en une phrase"",""solution"":""etapes concretes"",""tags"":[""mot1"",""mot2""]}"
     $usr = "Titre : $cleanTitle`nContexte : $cleanCtx`nPrecision technicien : $cleanNote"
     $payload = @{
         model    = [string]$script:Config.AgentModel
@@ -7326,7 +7566,7 @@ function Invoke-SolutionMemo {
         options  = @{ temperature = 0.1; num_ctx = 4096 }
     }
     $uri = "$($script:Config.OllamaUrl.TrimEnd('/'))/api/chat"
-    $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec 90
+    $res = Invoke-JsonRequest -Uri $uri -Method Post -BodyObject $payload -TimeoutSec ([int]$script:Config.MemoTimeoutSec)
     $text = [string](Get-Prop (Get-Prop $res "message") "content")
     if (-not $text) { $text = [string](Get-Prop $res "response") }
     $text = $text -replace '(?s)<think>.*?</think>', ''
@@ -8538,8 +8778,9 @@ function Clear-MailSignature {
     $m = [regex]::Match($t, '(?i)\b(cordialement|bien cordialement|bon week[\s\-]*end|bonne journ|cdlt)\b')
     if ($m.Success -and $m.Index -gt 12) { $t = $t.Substring(0, $m.Index) }
     $t = [regex]::Replace($t, '(?i)\b0\d(?:[\s.\-/]?\d{2}){4}\b', ' ')
-    $t = [regex]::Replace($t, '(?i)\bwww\.exemple\.fr\S*', ' ')
-    $t = [regex]::Replace($t, '(?i)organisation exemple', ' ')
+    foreach ($sigPat in @($script:Config.MailSignatureStripPatterns)) {
+        if (-not [string]::IsNullOrWhiteSpace([string]$sigPat)) { $t = [regex]::Replace($t, ('(?i)' + [string]$sigPat), ' ') }
+    }
     $t = [regex]::Replace($t, '(?i)\d{1,3},\s*rue\s+\S+(?:\s+\S+){0,6}', ' ')
     $t = [regex]::Replace($t, '(?i)technicien\s+b[aâ]timent', ' ')
     $t = ($t -replace '[ \t]+', ' ').Trim(' ', ',', '-', '.', "`n", "`r")
@@ -9823,11 +10064,12 @@ function Invoke-TeamsInbox {
 
 function Start-TicketProcessing {
     Write-Host ""
-    Write-Host "  Relais v4.17.0  —  agent GLPI local" -ForegroundColor Cyan
+    Write-Host "  Relais v4.18.0  —  agent GLPI local" -ForegroundColor Cyan
     $vis = if ([string]::IsNullOrWhiteSpace($script:Config.VisionModel)) { "off" } else { [string]$script:Config.VisionModel }
     Write-Host "  Modele : $($script:Config.AgentModel)   Vision : $vis   SearXNG : $($script:Config.SearxngUrl)" -ForegroundColor DarkCyan
     Write-Host "  Base GLPI=$($script:Config.EnableGlpiKb)  Docs=$($script:Config.EnableInternalDocs)  Dossier=$($script:Config.InternalDocsPath)" -ForegroundColor DarkCyan
     Write-Host "  DryRun=$($script:Config.DryRun)  DevMode=$($script:Config.DevMode)  NativeTools=$($script:NativeToolsAvailable)  Agenda=$(Test-CalendarConfigured)" -ForegroundColor DarkCyan
+    Write-Host "  Config : $($script:ConfigPath)" -ForegroundColor DarkCyan
     Write-Host ""
     Write-CalendarConfigHints
 
@@ -9865,11 +10107,15 @@ function Start-TicketProcessing {
             $sessions = @{
                 Main   = $main
                 Aide   = $aide
-                MainId = (Get-GlpiMyId -SessionToken $main)
-                AideId = (Get-GlpiMyId -SessionToken $aide)
+                MainId = (Get-GlpiMyIdCached -SessionToken $main -CacheKey ("main|" + [string]$script:Config.GlpiUserToken))
+                AideId = (Get-GlpiMyIdCached -SessionToken $aide -CacheKey ("aide|" + [string]$script:Config.GlpiAideToken))
             }
             $script:MentionedTickets = @{}
-            $script:ItilCategories = @()
+            # Categories ITIL : rechargees a chaque cycle (ItilCategoryCacheMin = 0) ou gardees N minutes.
+            $catCacheMin = [int]$script:Config.ItilCategoryCacheMin
+            if ($catCacheMin -le 0 -or ((Get-Date) - $script:ItilCategoriesTime).TotalMinutes -ge $catCacheMin) {
+                $script:ItilCategories = @()
+            }
 
             if ($PreviewKnowledge -gt 0) {
                 Show-TicketKnowledge -Sessions $sessions -TicketId $PreviewKnowledge

@@ -219,6 +219,8 @@ function Get-RelaisDefaultConfig {
         EnableBuiltinItilKeywordRules = $true
         OnboardingExtraPatterns       = @('formulaire\.exemple\.fr/todos')
         XdematRootPath                = 'Ordinateur > Applications > SPL'
+        # Duree (min) de conservation de la liste des categories ITIL. 0 = rechargee a chaque cycle.
+        ItilCategoryCacheMin          = 0
         # Statuts GLPI des tickets a traiter (1 = nouveau, 2 = en cours...).
         TicketStatuses                = @(1)
         # Delais (s) des appels Ollama secondaires : reformulation, classement, fiche memo.
@@ -429,6 +431,7 @@ $script:TeamsAccess = $null
 $script:TeamsAccessExpires = [datetime]::MinValue
 $script:MentionedTickets = @{}
 $script:ItilCategories = @()
+$script:ItilCategoriesTime = [datetime]::MinValue
 $script:MemoStoreCache = $null
 $script:MemoStoreStamp = ""
 $script:GlpiKbCatalog = $null
@@ -2317,6 +2320,7 @@ function Get-ItilCategories {
         }
     }
     $script:ItilCategories = @($acc)
+    $script:ItilCategoriesTime = Get-Date
     Write-Log ("Categories ITIL chargees : {0}" -f $script:ItilCategories.Count) -Level $(if ($script:ItilCategories.Count -gt 0) { "Success" } else { "Warning" })
     return @($script:ItilCategories)
 }
@@ -10107,7 +10111,11 @@ function Start-TicketProcessing {
                 AideId = (Get-GlpiMyIdCached -SessionToken $aide -CacheKey ("aide|" + [string]$script:Config.GlpiAideToken))
             }
             $script:MentionedTickets = @{}
-            $script:ItilCategories = @()
+            # Categories ITIL : rechargees a chaque cycle (ItilCategoryCacheMin = 0) ou gardees N minutes.
+            $catCacheMin = [int]$script:Config.ItilCategoryCacheMin
+            if ($catCacheMin -le 0 -or ((Get-Date) - $script:ItilCategoriesTime).TotalMinutes -ge $catCacheMin) {
+                $script:ItilCategories = @()
+            }
 
             if ($PreviewKnowledge -gt 0) {
                 Show-TicketKnowledge -Sessions $sessions -TicketId $PreviewKnowledge

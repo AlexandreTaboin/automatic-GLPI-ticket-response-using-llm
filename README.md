@@ -171,6 +171,7 @@ Depuis la version 4.18.0, **tous les réglages propres à votre structure sont d
 | `OnboardingExtraPatterns` | `formulaire\.exemple\.fr/todos` |
 | `XdematRootPath` | `Ordinateur > Applications > SPL` |
 | `XdematAppCatalog` | 18 applications xDemat (`xactes` … `xwork`) |
+| `ItilCategoryCacheMin` | `0` *(minutes; 0 = rechargée à chaque cycle)* |
 | `TicketStatuses` | `@(1)` *(ajoutez `2` pour traiter aussi les tickets « en cours »)* |
 | `RewriteTimeoutSec` / `ClassifyTimeoutSec` / `MemoTimeoutSec` | `90` / `90` / `90` *(à augmenter sans GPU)* |
 | `MailSignatureStripPatterns` | `\bwww\.exemple\.fr\S*`, `organisation exemple` |

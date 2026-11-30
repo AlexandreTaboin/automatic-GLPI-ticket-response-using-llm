@@ -99,6 +99,10 @@
     DryRun            = $true
     # $true = affiche prompts et réponses complètes dans la console.
     DevMode           = $false
+    # Durée (minutes) pendant laquelle la liste des catégories ITIL est gardée en
+    # mémoire. 0 = rechargée à chaque cycle (comportement historique) ; 10 à 30
+    # évite une requête GLPI par cycle.
+    ItilCategoryCacheMin = 0
     # Statuts GLPI des tickets à traiter : 1 = nouveau, 2 = en cours (attribué).
     # Ajoutez 2 si vos tickets passent « en cours » avant que Myrtille les voie.
     TicketStatuses    = @(1)
